@@ -31,6 +31,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
+from datum.process import process_alive
 from datum.tools.registry import OpSpec
 
 __all__ = ["Endpoint", "endpoint_from_env", "remote_callable", "routed_callable",
@@ -70,9 +71,10 @@ def endpoint_from_env() -> Endpoint | None:
     if not path:
         return None
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-        return Endpoint(int(data["port"]), str(data["token"]),
-                        str(data.get("project", "")), int(data.get("pid", 0)))
+        from datum.server.handshake import read_handshake
+
+        data = read_handshake(path, remove=False)
+        return Endpoint(data.port, data.token, data.project, data.pid)
     except (OSError, ValueError, KeyError):
         return None
 
@@ -125,11 +127,8 @@ def endpoint_alive(endpoint: Endpoint) -> bool:
     окружения у агента осталась. Раньше после этого мёртвыми становились ВСЕ
     инструменты, включая те, которым сервер вовсе не нужен.
     """
-    if endpoint.pid:
-        try:
-            os.kill(endpoint.pid, 0)
-        except (ProcessLookupError, PermissionError):
-            return False
+    if endpoint.pid and not process_alive(endpoint.pid):
+        return False
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         probe = urllib.request.Request(f"{endpoint.base}/healthz",
